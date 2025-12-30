@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Swipe App Container</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#9C7C66">
+    <link rel="apple-touch-icon" href="icons/logo.png">
+
+    <script>
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js')
+            .then((reg) => console.log('Service Worker registered!', reg))
+            .catch((err) => console.log('Service Worker registration failed:', err));
+        });
+    }
+    </script>
+    <style>
+        /* 1. 歸零 */
+        * { margin: 0; padding: 0; box-sizing: border-box; border: 0; outline: 0; }
+
+        /* 2. 背景設定 */
+        html, body {
+            width: 100%; height: 100%;
+            background-color: #F3ECE5; 
+            overflow: hidden; /* 禁止 Body 捲動 */
+        }
+
+        /* 3. 滑動容器 */
+        .app-container {
+            display: flex;
+            flex-wrap: nowrap;
+            width: 100%; /* 修正為 100% 比較穩定 */
+            height: 100%;
+            
+            overflow-x: scroll; 
+            overflow-y: hidden;
+            scroll-snap-type: x mandatory; /* 強制分頁停靠 */
+            
+            background-color: #F3ECE5;
+            
+            /* 隱藏捲軸 */
+            scrollbar-width: none; 
+            -ms-overflow-style: none;
+            -webkit-overflow-scrolling: touch; /* 讓 iOS 滑動更順暢 */
+        }
+        .app-container::-webkit-scrollbar { display: none; }
+
+        /* 4. iframe 設定 */
+        iframe {
+            display: block;
+            /* 使用 flex 屬性來固定寬度，比 min-width 更穩定 */
+            flex: 0 0 100%; 
+            width: 100%;
+            height: 100%;
+            
+            border: none !important;
+            box-shadow: none !important;
+            background-color: #F3ECE5;
+            
+            scroll-snap-align: center; /* 改為 center 確保停在正中間 */
+            scroll-snap-stop: always;
+        }
+
+        /* 5. 修正 iframe 間隙 (視需要保留) */
+        /* 如果發現有白線，可以保留這個 margin 設定 */
+        /* iframe + iframe { margin-left: -1px; } */
+
+    </style>
+</head>
+<body>
+    
+    <div class="app-container" id="appContainer">
+        <iframe src="memories.html" frameborder="0"></iframe>
+        <iframe src="home.html" id="homeFrame" frameborder="0"></iframe>
+        <iframe src="social.html" frameborder="0"></iframe>
+    </div>
+
+    <script>
+        const container = document.getElementById('appContainer');
+        const homeFrame = document.getElementById('homeFrame');
+
+        // 1. 初始化定位 (回到中間的 home.html)
+        window.onload = function() {
+            // 給瀏覽器一點時間渲染，確保 offsetLeft 數值正確
+            setTimeout(() => {
+                if(container && homeFrame) {
+                    // 使用 scrollTo 比較平滑 (也可以用 behavior: 'instant' 瞬間跳轉)
+                    container.scrollTo({
+                        left: homeFrame.offsetLeft,
+                        behavior: 'auto' 
+                    });
+                }
+            }, 100);
+        };
+
+        // 監聽來自 iframe (social.html) 的訊息
+        window.addEventListener('message', function(event) {
+            const container = document.getElementById('appContainer'); // 確保你的 ID 對應
+        
+            // 1. 收到 "鎖定" 指令
+            if (event.data.action === 'lockSwiping') {
+                console.log("🔒 收到鎖定指令：停止左右滑動");
+                container.style.overflowX = 'hidden'; // 隱藏捲軸，禁止滑動
+            }
+        
+            // 2. 收到 "解鎖" 指令
+            if (event.data.action === 'unlockSwiping') {
+                console.log("🔓 收到解鎖指令：恢復左右滑動");
+                container.style.overflowX = 'scroll'; // 恢復可滑動
+            }
+        });
+
+        // 2. ★ 智慧鎖定邏輯 ★
+        setInterval(function() {
+            let shouldLock = false; 
+
+            try {
+                // 注意：如果是在本機 (file://) 執行，這一行通常會報錯 (Cross-origin)
+                // 必須要在 Local Server 環境下這行才有效
+                if (homeFrame.contentWindow.location.href) {
+                    const currentUrl = homeFrame.contentWindow.location.href.toLowerCase();
+                    
+                    const lockList = [
+                        'login.html', 
+                        'signup.html', 
+                        'forgot-password.html',
+                        'profile.html',
+                        'payment.html',
+                        'otp_verify.html',
+                        'reset_password.html',
+                        'search.html', 
+                        'edit.html', 
+                        'message.html',
+                        'onboarding.html',
+                        'comments.html'
+                    ];
+
+                    // 檢查目前網址
+                    if (lockList.some(page => currentUrl.includes(page))) {
+                        shouldLock = true;
+                    }
+                }
+            } catch (e) {
+                // 忽略跨域錯誤，避免 console 跳太多紅字
+                // console.log("Cross-origin restriction");
+            }
+
+            // 執行鎖定或解鎖
+            if (shouldLock) {
+                // 鎖定狀態
+                if (container.style.overflowX !== 'hidden') {
+                    console.log("🔒 鎖定滑動：進入特定頁面");
+                    container.style.overflowX = 'hidden';
+                    container.scrollTo({ left: homeFrame.offsetLeft, behavior: 'auto' });
+                }
+            } else {
+                // 解鎖狀態
+                if (container.style.overflowX !== 'scroll') {
+                    console.log("🔓 解鎖滑動：回到一般頁面");
+                    container.style.overflowX = 'scroll';
+                }
+            }
+        
+        }, 100); // <--- 原本這裡少了括號與時間設定
+    </script>
+</body>
+</html>

@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Comments</title>
+
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#9C7C66">
+    <link rel="apple-touch-icon" href="icons/logo.png">
+
+    <script>
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js')
+            .then((reg) => console.log('Service Worker registered!', reg))
+            .catch((err) => console.log('Service Worker registration failed:', err));
+        });
+    }
+    </script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; outline: none; -webkit-tap-highlight-color: transparent; }
+        body { 
+            background-color: white; 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; 
+            color: #262626; 
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* 頂部導航列 */
+        .header {
+            height: 50px; border-bottom: 1px solid #dbdbdb;
+            display: flex; align-items: center; padding: 0 16px;
+            font-weight: 600; font-size: 16px; justify-content: space-between;
+            background: white; flex-shrink: 0;
+        }
+        .back-btn { cursor: pointer; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px;}
+        
+        /* 留言列表區 */
+        .content { 
+            flex: 1; overflow-y: auto; padding: 16px; 
+            overscroll-behavior-y: contain; /* 優化滑動體驗 */
+        }
+        
+        /* 第一則留言 (Caption) */
+        .caption-block { display: flex; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #efefef; margin-bottom: 12px; }
+        .caption-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: #dbdbdb; flex-shrink: 0; }
+        .caption-text-area { flex: 1; font-size: 14px; line-height: 1.4; }
+        
+        /* 一般留言 */
+        .comment-row { display: flex; gap: 12px; margin-bottom: 16px; }
+        .comment-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: #dbdbdb; flex-shrink: 0; }
+        .comment-user { font-weight: 600; margin-right: 5px; }
+        .comment-text-block { font-size: 14px; line-height: 1.4; }
+        .time-text { font-size: 12px; color: #8e8e8e; margin-top: 4px; display: block; }
+
+        /* 底部輸入框 */
+        .footer {
+            border-top: 1px solid #dbdbdb; padding: 10px 16px;
+            display: flex; align-items: center; background: white;
+            padding-bottom: calc(10px + env(safe-area-inset-bottom));
+            flex-shrink: 0;
+        }
+        .user-avatar-small { width: 32px; height: 32px; border-radius: 50%; margin-right: 12px; object-fit: cover; background: #dbdbdb;}
+        .comment-input { flex: 1; border: none; font-size: 14px; padding: 8px 0; background: transparent; }
+        .post-btn { color: #bfa093; font-weight: 600; font-size: 14px; border: none; background: none; cursor: pointer; padding-left: 10px; opacity: 0.5; pointer-events: none; }
+        .post-btn.active { opacity: 1; pointer-events: auto; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="back-btn" onclick="window.history.back()">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+        </div>
+        <span>Comments</span>
+        <div style="width: 30px;"></div>
+    </div>
+
+    <div class="content" id="comments-list">
+        <div style="text-align:center; margin-top:50px; color:#999;">Loading...</div>
+    </div>
+
+    <div class="footer">
+        <img src="" class="user-avatar-small" id="my-avatar">
+        <input type="text" class="comment-input" id="input-box" placeholder="Add a comment..." autocomplete="off">
+        <button class="post-btn" id="post-btn">Post</button>
+    </div>
+
+    <script>
+        const dbName = "MemoriesDB";
+        let db;
+        let userAvatarUrl = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+        let currentPost = null;
+        let postId = null;
+
+        // 1. 從網址取得貼文 ID
+        const params = new URLSearchParams(window.location.search);
+        postId = parseInt(params.get('id'));
+
+        function initDB() {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(dbName, 6); // 版本號要跟 feed.html 一樣
+                request.onsuccess = (e) => { db = e.target.result; resolve(db); };
+                request.onerror = (e) => reject(e);
+            });
+        }
+
+        async function init() {
+            if (!postId) {
+                document.getElementById('comments-list').innerHTML = '<div style="text-align:center; margin-top:20px;">Error: No post ID found.</div>';
+                return;
+            }
+
+            await initDB();
+            loadUserProfile();
+            loadPostData();
+        }
+
+        function loadUserProfile() {
+            const tx = db.transaction("user_profile", "readonly");
+            const req = tx.objectStore("user_profile").get("avatar");
+            req.onsuccess = (e) => {
+                const res = e.target.result;
+                if (res && (res instanceof Blob || res instanceof File)) {
+                    userAvatarUrl = URL.createObjectURL(res);
+                }
+                document.getElementById('my-avatar').src = userAvatarUrl;
+                // 重新渲染列表以更新頭像
+                if (currentPost) renderComments();
+            };
+        }
+
+        function loadPostData() {
+            const tx = db.transaction("posts_timeline", "readonly");
+            const store = tx.objectStore("posts_timeline");
+            const request = store.get(postId);
+
+            request.onsuccess = (e) => {
+                currentPost = e.target.result;
+                if (currentPost) {
+                    renderComments();
+                } else {
+                    document.getElementById('comments-list').innerHTML = '<div style="text-align:center; margin-top:20px;">Post not found.</div>';
+                }
+            };
+        }
+
+        function renderComments() {
+            const list = document.getElementById('comments-list');
+            const storedName = localStorage.getItem('myProfileName');
+            const myName = storedName ? storedName : "Me";
+
+            // 處理第一則留言 (Caption)
+            let captionText = (currentPost.comments && currentPost.comments.length > 0) ? currentPost.comments[0].text : "";
+            
+            let html = `
+                <div class="caption-block">
+                    <img src="${userAvatarUrl}" class="caption-avatar">
+                    <div class="caption-text-area">
+                        <span class="comment-user">${myName}</span>
+                        <span>${captionText}</span>
+                        <div class="time-text">${new Date(currentPost.timestamp).toDateString()}</div>
+                    </div>
+                </div>
+            `;
+
+            // 處理其餘留言
+            for (let i = 1; i < currentPost.comments.length; i++) {
+                const c = currentPost.comments[i];
+                // 這裡簡單判定：如果是 "Me" 或設定的名字就用自己的頭像，其他人用假頭像
+                let avatarSrc = (c.user === myName) ? userAvatarUrl : `https://i.pravatar.cc/150?u=${c.user}`;
+                
+                html += `
+                    <div class="comment-row">
+                        <img src="${avatarSrc}" class="comment-avatar">
+                        <div class="comment-text-block">
+                            <span class="comment-user">${c.user}</span>
+                            <span>${c.text}</span>
+                        </div>
+                    </div>
+                `;
+            }
+            list.innerHTML = html;
+            // 自動捲動到底部
+            list.scrollTop = list.scrollHeight;
+        }
+
+        // --- 發送留言 ---
+        const input = document.getElementById('input-box');
+        const btn = document.getElementById('post-btn');
+
+        input.oninput = () => {
+            if (input.value.trim().length > 0) btn.classList.add('active');
+            else btn.classList.remove('active');
+        };
+
+        btn.onclick = submitComment;
+        input.onkeypress = (e) => { if (e.key === 'Enter') submitComment(); };
+
+        function submitComment() {
+            const text = input.value.trim();
+            if (!text || !currentPost) return;
+
+            const storedName = localStorage.getItem('myProfileName');
+            const myName = storedName ? storedName : "Me";
+
+            // 更新資料
+            currentPost.comments.push({ user: myName, text: text });
+            
+            // 寫回資料庫
+            const tx = db.transaction(["posts_timeline"], "readwrite");
+            const store = tx.objectStore("posts_timeline");
+            // 注意：存回去前要確保圖片格式正確 (原本的 blob)，但這裡我們讀出來只有資料，沒有轉成 URL，所以直接存即可
+            // 小心：如果 loadPostData 時沒處理圖片 Blob，直接存回去可能會遺失圖片資料嗎？
+            // 答：IndexedDB get 出來的物件包含原始 Blob。我們只修改了 comments 陣列。
+            store.put(currentPost);
+
+            tx.oncomplete = () => {
+                input.value = '';
+                btn.classList.remove('active');
+                renderComments();
+            };
+        }
+
+        // 啟動
+        init();
+    </script>
+</body>
+</html>

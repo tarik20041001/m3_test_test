@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>My Memories</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#9C7C66">
+    <link rel="apple-touch-icon" href="icons/logo.png">
+
+    <script>
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js')
+            .then((reg) => console.log('Service Worker registered!', reg))
+            .catch((err) => console.log('Service Worker registration failed:', err));
+        });
+    }
+    </script>
+    <style>
+        /* --- 全局基礎設定 --- */
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; -webkit-tap-highlight-color: transparent; }
+        body { background-color: #F3ECE5; padding: 24px; color: #8C7B6D; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; overscroll-behavior-y: none; position: relative; }
+
+        /* 標題區 */
+        h1 { font-size: 32px; font-weight: 700; color: #8C735D; margin-bottom: 5px; text-align: center; margin-top: 40px; }
+        .subtitle { font-size: 14px; color: #B0A093; margin-bottom: 20px; text-align: center; }
+        
+        /* Reset 按鈕 (左上角) - 核彈級 */
+        .clear-btn {
+            position: absolute; top: 20px; left: 20px; z-index: 100;
+            background-color: rgba(255, 255, 255, 0.8); color: #d32f2f; border: 1px solid #d32f2f; 
+            padding: 8px 12px; border-radius: 20px; font-size: 12px; font-weight: 700; cursor: pointer; 
+            display: flex; align-items: center; gap: 5px;
+        }
+
+        /* 上傳按鈕 */
+        .add-btn { background-color: #8C735D; color: white; border: none; padding: 10px 20px; border-radius: 20px; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 10px rgba(140, 115, 93, 0.3); display: flex; align-items: center; gap: 8px; transition: transform 0.1s; margin-bottom: 25px;}
+        .add-btn:active { transform: scale(0.95); }
+
+        /* 日曆樣式 */
+        .calendar-header { display: flex; justify-content: space-between; align-items: center; width: 100%; max-width: 350px; margin-bottom: 20px; }
+        .month-label { font-size: 20px; font-weight: 600; color: #6D5D50; text-align: center; width: 180px; }
+        .nav-btn { background: none; border: none; cursor: pointer; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+        .nav-btn svg { width: 24px; height: 24px; stroke: #8C7B6D; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+
+        .calendar-container { width: 100%; max-width: 350px; }
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; text-align: center; }
+        .weekday { font-size: 13px; font-weight: 600; margin-bottom: 15px; color: #B0A093; }
+        .day-cell { aspect-ratio: 1/1; display: flex; justify-content: center; align-items: center; font-size: 16px; font-weight: 500; color: #A69688; position: relative; border-radius: 50%; }
+        
+        .memory-photo { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; position: absolute; top: 0; left: 0; z-index: 2; border: 2px solid #F3ECE5; box-shadow: 0 4px 8px rgba(0,0,0,0.15); cursor: pointer; }
+        .multiple-indicator { position: absolute; width: 100%; height: 100%; border-radius: 50%; background-color: #8C735D; top: 3px; left: 3px; z-index: 1; opacity: 0.3; }
+        
+        .date-overlay { position: absolute; z-index: 3; color: #fff; font-weight: 700; font-size: 14px; text-shadow: 0 1px 2px rgba(0,0,0,0.6); pointer-events: none; }
+        .today-circle { background-color: #8C735D; color: white; width: 100%; height: 100%; border-radius: 50%; display: flex; justify-content: center; align-items: center; }
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* --- Story Viewer --- */
+        .story-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: #000; z-index: 9999; display: none; flex-direction: column; justify-content: center; align-items: center; transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.2s; touch-action: none; }
+        .story-overlay.active { display: flex; opacity: 1; transform: translateY(0); }
+        .story-image { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
+        .progress-container { position: absolute; bottom: 30px; left: 10px; right: 10px; height: 3px; display: flex; gap: 5px; z-index: 10000; }
+        .bar { flex: 1; height: 100%; background-color: rgba(255, 255, 255, 0.3); border-radius: 2px; overflow: hidden; position: relative; }
+        .bar-fill { position: absolute; top: 0; left: 0; height: 100%; width: 0%; background-color: #ffffff; transition: width 0.1s linear; }
+        .bar.watched .bar-fill { width: 100%; }
+
+        /* --- 垃圾桶按鈕 (只刪單張) --- */
+        .delete-btn {
+            position: absolute; 
+            top: 60px; right: 25px; 
+            z-index: 2147483647; 
+            width: 50px; height: 50px; 
+            display: flex; justify-content: center; align-items: center;
+            background: rgba(0, 0, 0, 0.4); 
+            border-radius: 50%; cursor: pointer;
+            backdrop-filter: blur(5px); 
+            border: 1px solid rgba(255,255,255,0.3);
+            pointer-events: auto !important; 
+        }
+        .delete-btn:active { transform: scale(0.9); background: rgba(200, 0, 0, 0.6); }
+        .delete-btn svg { stroke: white; width: 24px; height: 24px; pointer-events: none; }
+
+        /* 隱形觸控區 */
+        .tap-area { position: absolute; top: 0; height: 100%; width: 35%; z-index: 1001; }
+        .tap-left { left: 0; }
+        .tap-right { right: 0; }
+
+        #fileInput { display: none; }
+    </style>
+</head>
+<body>
+
+    <button class="clear-btn" onclick="clearAllData()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+        RESET APP
+    </button>
+
+    <div><h1>My Memories</h1><div class="subtitle">Keep your moments</div></div>
+
+    <button class="add-btn" onclick="triggerUpload()">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> Add Memory
+    </button>
+    
+    <input type="file" id="fileInput" accept="image/*" multiple>
+
+    <div class="calendar-header">
+        <button class="nav-btn" onclick="changeMonth(-1)"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+        <div class="month-label" id="monthLabel">December 2024</div>
+        <button class="nav-btn" onclick="changeMonth(1)"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+    </div>
+
+    <div class="calendar-container" id="calendarContainer"></div>
+
+    <div id="storyOverlay" class="story-overlay">
+        <img id="storyImageDisplay" class="story-image" src="" alt="Story">
+        <div id="progressBarContainer" class="progress-container"></div>
+        
+        <div class="tap-area tap-left" onclick="prevStory(event)"></div>
+        <div class="tap-area tap-right" onclick="nextStory(event)"></div>
+
+        <div class="delete-btn" onclick="deleteCurrentStory(event)" ontouchstart="event.stopPropagation()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+        </div>
+    </div>
+
+    <script>
+        const dbName = "MemoriesDB";
+        const channel = new BroadcastChannel('memory_update'); 
+        let db;
+        let savedMemories = {}; 
+
+        // 監聽同步 
+        channel.onmessage = async function(event) {
+            if (event.data === 'updated') {
+                await loadDataFromDB();
+                renderCalendar();
+            }
+        };
+
+        function initDB() {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(dbName, 8); // 版本 8
+
+                request.onupgradeneeded = function(e) {
+                    db = e.target.result;
+                    if (!db.objectStoreNames.contains("all_photos")) db.createObjectStore("all_photos", { autoIncrement: true });
+                    if (!db.objectStoreNames.contains("posts_timeline")) db.createObjectStore("posts_timeline", { keyPath: "id" });
+                    if (!db.objectStoreNames.contains("user_profile")) db.createObjectStore("user_profile");
+                };
+
+                request.onsuccess = function(e) { db = e.target.result; resolve(db); };
+                request.onerror = (e) => reject(e);
+            });
+        }
+
+        // --- 只讀取 "回憶" (all_photos) ---
+        async function loadDataFromDB() {
+            if (!db) await initDB();
+            
+            return new Promise((resolve) => {
+                savedMemories = {}; 
+                const tx = db.transaction("all_photos", "readonly");
+                const store = tx.objectStore("all_photos");
+                const request = store.openCursor();
+                
+                request.onsuccess = (e) => {
+                    const cursor = e.target.result;
+                    if (cursor) {
+                        const record = cursor.value;
+                        const key = cursor.key;
+                        if (record.date) {
+                            if (!savedMemories[record.date]) savedMemories[record.date] = [];
+                            savedMemories[record.date].push({
+                                key: key,
+                                image: record.image,
+                                timestamp: record.timestamp
+                            });
+                        }
+                        cursor.continue();
+                    } else {
+                        resolve();
+                    }
+                };
+            });
+        }
+
+        let displayDate = new Date(); 
+        const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        const weekdays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+        initDB().then(async () => {
+            await loadDataFromDB();
+            renderCalendar();
+        });
+
+        // ★★★ 核彈級 Reset：清空所有資料庫 (Goal 1) ★★★
+        async function clearAllData() {
+            if (confirm("【警告】這將清空所有資料！\n\n回憶、社群貼文、留言將全部消失。\n確定要重置整個 App 嗎？")) {
+                const tx = db.transaction(["all_photos", "posts_timeline"], "readwrite");
+                
+                // 1. 清空回憶
+                tx.objectStore("all_photos").clear();
+                // 2. 清空社群
+                tx.objectStore("posts_timeline").clear();
+                
+                tx.oncomplete = async () => {
+                    savedMemories = {};
+                    renderCalendar();
+                    // 發送 'updated' 通知社群頁面清空畫面
+                    channel.postMessage('updated');
+                    alert("App 已重置，所有資料已清空。");
+                };
+            }
+        }
+
+        // --- 上傳功能 (產生獨立 ID) ---
+        const fileInput = document.getElementById('fileInput');
+        const addBtn = document.querySelector('.add-btn');
+
+        function triggerUpload() { fileInput.click(); }
+
+        fileInput.addEventListener('change', async function(event) {
+            const files = Array.from(event.target.files);
+            if (files.length === 0) return;
+
+            addBtn.textContent = `Saving...`;
+            addBtn.style.opacity = "0.7";
+
+            try {
+                if(!db) await initDB();
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+                
+                const tx = db.transaction(["all_photos", "posts_timeline"], "readwrite");
+                const pStore = tx.objectStore("all_photos");
+                const tStore = tx.objectStore("posts_timeline");
+
+                files.forEach(file => {
+                    // 1. 存給日曆 (Goal 3: 回憶有自己的資料)
+                    pStore.add({ date: dateStr, timestamp: now.getTime(), image: file });
+                    
+                    // 2. 存給社群 (Goal 3: 社群有自己的 ID)
+                    const uniquePostId = Date.now() + Math.floor(Math.random() * 100000);
+                    
+                    tStore.add({
+                        id: uniquePostId, // 這是給留言用的 ID
+                        timestamp: now.getTime(),
+                        dateString: dateStr,
+                        images: [file], 
+                        location: null,
+                        isFriendTagged: false,
+                        likes: 0,
+                        comments: [] 
+                    });
+                });
+
+                tx.oncomplete = async () => {
+                    await loadDataFromDB();
+                    if (displayDate.getFullYear() !== now.getFullYear() || displayDate.getMonth() !== now.getMonth()) {
+                        displayDate = new Date();
+                    }
+                    renderCalendar();
+                    
+                    // 通知社群頁面有新貼文
+                    channel.postMessage('updated');
+                    
+                    addBtn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> Add Memory`;
+                    addBtn.style.opacity = "1";
+                    fileInput.value = '';
+                };
+            } catch(e) {
+                console.error(e);
+                alert("上傳失敗");
+                addBtn.textContent = "Try Again";
+            }
+        });
+
+        // --- 渲染日曆 ---
+        function renderCalendar() {
+            const container = document.getElementById('calendarContainer');
+            const label = document.getElementById('monthLabel');
+            container.innerHTML = '';
+            
+            const year = displayDate.getFullYear();
+            const month = displayDate.getMonth();
+            label.innerText = `${monthNames[month]} ${year}`;
+
+            const grid = document.createElement('div');
+            grid.className = 'calendar-grid fade-in';
+
+            weekdays.forEach(day => {
+                const d = document.createElement('div');
+                d.className = 'weekday'; d.innerText = day; grid.appendChild(d);
+            });
+
+            const firstDayIndex = new Date(year, month, 1).getDay();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+            for (let i = 0; i < firstDayIndex; i++) grid.appendChild(document.createElement('div'));
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const cell = document.createElement('div');
+                cell.className = 'day-cell';
+                const dateKey = `${year}-${month + 1}-${d}`;
+                
+                if (savedMemories[dateKey] && savedMemories[dateKey].length > 0) {
+                    const photos = savedMemories[dateKey];
+                    const lastRecord = photos[photos.length - 1];
+                    
+                    if (photos.length > 1) {
+                        const ind = document.createElement('div');
+                        ind.className = 'multiple-indicator';
+                        cell.appendChild(ind);
+                    }
+                    
+                    const img = document.createElement('img');
+                    img.src = URL.createObjectURL(lastRecord.image);
+                    img.className = 'memory-photo';
+                    img.onclick = () => openStoryViewer(dateKey);
+                    cell.appendChild(img);
+                    
+                    const num = document.createElement('span');
+                    num.className = 'date-overlay'; num.innerText = d;
+                    cell.appendChild(num);
+                } else {
+                    const today = new Date();
+                    if (today.getFullYear() === year && today.getMonth() === month && today.getDate() === d) {
+                        const c = document.createElement('div');
+                        c.className = 'today-circle'; c.innerText = d; cell.appendChild(c);
+                    } else {
+                        cell.innerText = d;
+                    }
+                }
+                grid.appendChild(cell);
+            }
+            container.appendChild(grid);
+        }
+
+        function changeMonth(step) {
+            displayDate.setDate(1);
+            displayDate.setMonth(displayDate.getMonth() + step);
+            renderCalendar();
+        }
+
+        // --- Story Viewer ---
+        let storyList = [], currentIndex = 0, storyTimer, startY = 0, currentY = 0, isDragging = false;
+        const overlay = document.getElementById('storyOverlay');
+        const DURATION = 3000; 
+
+        function openStoryViewer(clickedDateKey) {
+            storyList = [];
+            const sortedKeys = Object.keys(savedMemories).sort((a, b) => new Date(a.replace(/-/g, '/')) - new Date(b.replace(/-/g, '/')));
+            
+            let targetIndex = 0;
+            let foundTarget = false;
+
+            sortedKeys.forEach(key => {
+                const records = savedMemories[key];
+                records.forEach((record, idx) => {
+                    storyList.push({ 
+                        date: key, 
+                        url: URL.createObjectURL(record.image), 
+                        dbKey: record.key, 
+                        rawBlob: record.image 
+                    });
+                    
+                    if (key === clickedDateKey && idx === 0 && !foundTarget) {
+                        targetIndex = storyList.length - 1; 
+                        foundTarget = true;
+                    }
+                });
+            });
+
+            currentIndex = targetIndex;
+            overlay.classList.add('active');
+            renderStory();
+        }
+
+        // ★★★ 垃圾桶刪除功能：只刪除回憶 (Goal 2) ★★★
+        async function deleteCurrentStory(e) {
+            if(e) { e.stopPropagation(); e.preventDefault(); }
+            clearTimeout(storyTimer);
+
+            setTimeout(async () => {
+                // 提示使用者這只會刪除日曆裡的照片
+                if (confirm("從日曆中刪除此照片？\n(社群貼文將不會受到影響)")) {
+                    const currentItem = storyList[currentIndex];
+                    const dbKey = currentItem.dbKey;
+
+                    if(!db) await initDB();
+                    const tx = db.transaction("all_photos", "readwrite");
+                    
+                    // 只刪除 all_photos (回憶)
+                    tx.objectStore("all_photos").delete(dbKey);
+                    
+                    tx.oncomplete = async () => {
+                        await loadDataFromDB();
+                        // 這裡不發送 'updated'，因為社群那邊不需要變動
+                        
+                        storyList.splice(currentIndex, 1);
+                        if (storyList.length === 0) {
+                            closeStory();
+                            renderCalendar();
+                        } else {
+                            if (currentIndex >= storyList.length) currentIndex = storyList.length - 1;
+                            renderStory();
+                            renderCalendar();
+                        }
+                    };
+                } else {
+                    storyTimer = setTimeout(() => nextStory(), DURATION);
+                }
+            }, 10);
+        }
+        
+        function renderStory() {
+            if (currentIndex < 0 || currentIndex >= storyList.length) return;
+            const currentItem = storyList[currentIndex];
+            document.getElementById('storyImageDisplay').src = currentItem.url;
+
+            const sameDay = storyList.filter(s => s.date === currentItem.date);
+            const idxInDay = sameDay.findIndex(s => s.url === currentItem.url);
+            const barContainer = document.getElementById('progressBarContainer');
+            barContainer.innerHTML = '';
+
+            sameDay.forEach((s, i) => {
+                const bar = document.createElement('div');
+                bar.className = 'bar ' + (i < idxInDay ? 'watched' : '');
+                const fill = document.createElement('div');
+                fill.className = 'bar-fill';
+                bar.appendChild(fill);
+                barContainer.appendChild(bar);
+                if (i === idxInDay) {
+                    fill.offsetWidth; 
+                    fill.style.width = '100%'; 
+                    fill.style.transition = `width ${DURATION}ms linear`; 
+                } else if (i < idxInDay) {
+                    fill.style.width = '100%';
+                }
+            });
+
+            clearTimeout(storyTimer);
+            storyTimer = setTimeout(() => nextStory(), DURATION);
+        }
+
+        function nextStory(e) { if(e) e.stopPropagation(); if (currentIndex < storyList.length - 1) { currentIndex++; renderStory(); } else { closeStory(); } }
+        function prevStory(e) { if(e) e.stopPropagation(); if (currentIndex > 0) { currentIndex--; renderStory(); } else { renderStory(); } }
+        function closeStory() { clearTimeout(storyTimer); overlay.classList.remove('active'); }
+
+        overlay.addEventListener('touchstart', (e) => { 
+            if(e.target.closest('.delete-btn')) return;
+            startY = e.touches[0].clientY; isDragging = false; overlay.style.transition = 'none'; 
+        });
+        
+        overlay.addEventListener('touchmove', (e) => { 
+            if(e.target.closest('.delete-btn')) return;
+            currentY = e.touches[0].clientY; const diff = currentY - startY; 
+            if (diff > 0) { isDragging = true; e.preventDefault(); overlay.style.transform = `translateY(${diff}px)`; overlay.style.opacity = 1 - (diff / 600); } 
+        });
+        
+        overlay.addEventListener('touchend', (e) => { 
+            if(e.target.closest('.delete-btn')) return;
+            if (isDragging && currentY - startY > 100) closeStory(); else { overlay.style.transition = '0.2s'; overlay.style.transform = 'translateY(0)'; overlay.style.opacity = '1'; } isDragging = false; 
+        });
+    </script>
+</body>
+</html>
